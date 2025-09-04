@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aetherium Echoes - V7 (Definitive Movement Fix)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            background-color: #111827; /* bg-gray-900 */
+        }
+        canvas {
+            background-color: #374151; /* bg-gray-700 */
+            cursor: crosshair;
+            display: block;
+        }
+        .ui-panel {
+            position: absolute;
+            background-color: rgba(17, 24, 39, 0.8); /* bg-gray-900 with opacity */
+            border: 1px solid #4B5563; /* border-gray-600 */
+            border-radius: 0.5rem;
+            padding: 1rem;
+            color: #F9FAFB; /* text-gray-100 */
+            backdrop-filter: blur(10px);
+        }
+        .gemini-modal {
+            animation: fadeIn 0.3s ease-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: scale(0.95); }
+            to { opacity: 1; transform: scale(1); }
+        }
+        .anomaly {
+            box-shadow: 0 0 15px #a78bfa, 0 0 25px #a78bfa;
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 15px #a78bfa, 0 0 25px #a78bfa; }
+            50% { box-shadow: 0 0 25px #c4b5fd, 0 0 40px #c4b5fd; }
+            100% { box-shadow: 0 0 15px #a78bfa, 0 0 25px #a78bfa; }
+        }
+    </style>
+</head>
+<body class="w-screen h-screen flex items-center justify-center">
+
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- UI Panels -->
+    <div class="ui-panel top-4 left-4">
+        <h2 class="text-lg font-bold text-cyan-400">AETHERIUM ECHOES</h2>
+        <p class="text-sm text-gray-400">V7 - Movement Fixed</p>
+        <div id="timeUI" class="mt-2">
+            <p>Day: <span id="dayCount">1</span></p>
+            <p>Time: <span id="clock">07:00</span></p>
+            <div class="w-full bg-gray-600 rounded-full h-2.5 mt-1">
+                <div id="timeBar" class="bg-yellow-400 h-2.5 rounded-full" style="width: 0%"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="ui-panel top-4 right-4 text-right">
+        <h3 class="font-bold text-lg">Resources</h3>
+        <p>Wood: <span id="woodCount">0</span></p>
+        <p>Stone: <span id="stoneCount">0</span></p>
+    </div>
+
+    <div class="ui-panel bottom-4 left-4">
+        <h3 class="font-bold text-lg">Actions</h3>
+        <p class="text-sm text-gray-400">[B] to toggle build mode</p>
+        <button id="analyzeButton" class="hidden mt-2 w-full bg-violet-500 hover:bg-violet-600 text-white font-bold py-2 px-4 rounded transition-all duration-300 disabled:bg-gray-500">
+            ✨ Analyze Anomaly
+        </button>
+    </div>
+    
+    <div class="ui-panel bottom-4 right-4 text-center">
+        <h3 class="font-bold text-lg">Controls</h3>
+        <p class="text-sm">[WASD] to Move</p>
+        <p class="text-sm">[Click] Gather (Day) / Attack (Night)</p>
+    </div>
+
+    <div id="nightMessage" class="hidden absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 text-white text-5xl font-extrabold text-center" style="text-shadow: 0 0 15px red;">
+        <p>THEY ARE COMING</p>
+        <p class="text-xl mt-2">SURVIVE THE NIGHT</p>
+    </div>
+    
+    <div id="gameOverMessage" class="hidden absolute inset-0 bg-black bg-opacity-75 flex-col items-center justify-center text-white text-6xl font-extrabold text-center">
+        <p class="text-red-500" style="text-shadow: 0 0 20px red;">BASE DESTROYED</p>
+        <p class="text-2xl mt-4">You survived <span id="daysSurvived">0</span> days.</p>
+        <button onclick="location.reload()" class="mt-8 bg-cyan-500 hover:bg-cyan-600 text-white font-bold py-3 px-6 rounded text-xl">
+            Try Again
+        </button>
+    </div>
+
+    <!-- Gemini API Modal -->
+    <div id="geminiModal" class="hidden absolute inset-0 bg-black bg-opacity-75 flex items-center justify-center">
+        <div class="gemini-modal ui-panel w-11/12 max-w-lg">
+            <h2 class="text-xl font-bold text-violet-400">AI Log Entry: Anomaly Analysis</h2>
+            <div id="geminiResponse" class="mt-4 text-gray-300 min-h-[100px]">
+                <!-- Response will be injected here -->
+            </div>
+            <button id="closeModalButton" class="mt-4 w-full bg-gray-600 hover:bg-cyan-500 text-white font-bold py-2 px-4 rounded">
+                Close
+            </button>
+        </div>
+    </div>
+
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // --- Game Configuration ---
+        const TILE_SIZE = 40;
+        const MAP_WIDTH_TILES = 30;
+        const MAP_HEIGHT_TILES = 20;
+        const DAY_DURATION_SECONDS = 60;
+        const NIGHT_DURATION_SECONDS = 40;
+        const PLAYER_SPEED = 2.5;
+        const PLAYER_DAMAGE = 25;
+        const ENEMY_SPEED = 0.8;
+        const GATHER_RANGE = 80;
+        const ANALYZE_RANGE = 80;
+
+        canvas.width = TILE_SIZE * MAP_WIDTH_TILES;
+        canvas.height = TILE_SIZE * MAP_HEIGHT_TILES;
+
+        // --- Game State ---
+        let player = { x: canvas.width / 2, y: canvas.height / 2, width: TILE_SIZE * 0.8, height: TILE_SIZE * 0.8, color: '#34d399', health: 100 };
+        let base = { x: canvas.width / 2 - TILE_SIZE, y: canvas.height / 2 - TILE_SIZE, width: TILE_SIZE * 2, height: TILE_SIZE * 2, color: 'rgba(14, 165, 233, 0.3)', borderColor: '#0ea5e9', health: 500, maxHealth: 500 };
+        let resources = { wood: 0, stone: 0 };
+        let keys = {};
+        let dayCount = 1;
+        let isNight = false;
+        let gameTime = 0;
+        let totalGameTime = 0;
+        let buildMode = false;
+        let buildPreview = { x: 0, y: 0, valid: false };
+        let walls = [];
+        let enemies = [];
+        let resourceNodes = [];
+        let anomalies = [];
+        let gameOver = false;
+        let damageIndicators = [];
+        let currentAnomaly = null;
+
+        // --- UI Elements ---
+        const dayCountUI = document.getElementById('dayCount');
+        const clockUI = document.getElementById('clock');
+        const timeBarUI = document.getElementById('timeBar');
+        const woodCountUI = document.getElementById('woodCount');
+        const stoneCountUI = document.getElementById('stoneCount');
+        const analyzeButton = document.getElementById('analyzeButton');
+        const nightMessage = document.getElementById('nightMessage');
+        const gameOverMessage = document.getElementById('gameOverMessage');
+        const daysSurvivedUI = document.getElementById('daysSurvived');
+        const geminiModal = document.getElementById('geminiModal');
+        const geminiResponse = document.getElementById('geminiResponse');
+        const closeModalButton = document.getElementById('closeModalButton');
+
+        // --- Gemini API ---
+        async function callGeminiAPI(prompt, retries = 3, delay = 1000) {
+            geminiResponse.innerHTML = '<p>Analyzing signal... Stand by.</p>';
+            analyzeButton.disabled = true;
+            
+            const apiKey = ""; // Leave empty, will be handled by the environment
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+            
+            const systemPrompt = "You are a ship's advanced AI, codenamed 'Echo-7'. Your primary function is to analyze xenotechnology for a stranded crew. Your tone is clinical, precise, but with a hint of emergent curiosity or concern. You are on the alien planet Aetherium.";
+            
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+            };
+
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                const result = await response.json();
+                const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                if (text) {
+                    geminiResponse.innerText = text;
+                } else {
+                    throw new Error("Invalid response structure from API.");
+                }
+            } catch (error) {
+                console.error("Error calling Gemini API:", error);
+                 if (retries > 0) {
+                    await new Promise(res => setTimeout(res, delay));
+                    return callGeminiAPI(prompt, retries - 1, delay * 2);
+                } else {
+                    geminiResponse.innerText = "Signal lost. Unable to complete analysis. Atmospheric interference is too high.";
+                }
+            } finally {
+                analyzeButton.disabled = false;
+            }
+        }
+        
+        // --- Game Logic ---
+        function generateLevel() {
+            generateResources();
+            generateAnomalies();
+        }
+
+        function generateResources() {
+            resourceNodes = [];
+            for (let i = 0; i < 15; i++) {
+                resourceNodes.push({ x: Math.random() * (canvas.width - 100) + 50, y: Math.random() * (canvas.height - 100) + 50, type: 'wood', size: 15 + Math.random() * 10, color: '#166534', amount: 50 + Math.floor(Math.random() * 50) });
+            }
+            for (let i = 0; i < 10; i++) {
+                resourceNodes.push({ x: Math.random() * (canvas.width - 100) + 50, y: Math.random() * (canvas.height - 100) + 50, type: 'stone', size: 10 + Math.random() * 8, color: '#71717a', amount: 30 + Math.floor(Math.random() * 40) });
+            }
+        }
+
+        function generateAnomalies() {
+            anomalies = [];
+            const anomalyCount = 2 + Math.floor(Math.random() * 2);
+            for (let i = 0; i < anomalyCount; i++) {
+                anomalies.push({
+                    x: Math.random() * (canvas.width - 100) + 50,
+                    y: Math.random() * (canvas.height - 100) + 50,
+                    size: 12,
+                    color: '#c4b5fd', // violet-300
+                    id: `anomaly_${dayCount}_${i}`
+                });
+            }
+        }
+
+        function update() {
+            if (gameOver) return;
+            
+            const deltaTime = 1 / 60;
+            updateTime(deltaTime);
+            handlePlayerMovement();
+            handleEnemyLogic();
+            updateDamageIndicators(deltaTime);
+            checkInteraction();
+            
+            if (base.health <= 0) {
+                gameOver = true;
+                gameOverMessage.style.display = 'flex';
+                daysSurvivedUI.textContent = dayCount - 1;
+            }
+        }
+
+        function checkInteraction() {
+            currentAnomaly = null;
+            for (const anomaly of anomalies) {
+                const dx = (player.x + player.width / 2) - anomaly.x;
+                const dy = (player.y + player.height / 2) - anomaly.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                if (distance < ANALYZE_RANGE) {
+                    currentAnomaly = anomaly;
+                    break;
+                }
+            }
+            if (currentAnomaly && !isNight) {
+                analyzeButton.classList.remove('hidden');
+            } else {
+                analyzeButton.classList.add('hidden');
+            }
+        }
+
+        function updateTime(deltaTime) {
+            gameTime += deltaTime;
+            totalGameTime += deltaTime;
+            const cycleDuration = isNight ? NIGHT_DURATION_SECONDS : DAY_DURATION_SECONDS;
+            if (gameTime >= cycleDuration) {
+                gameTime = 0;
+                isNight = !isNight;
+                if (isNight) startNight();
+                else startDay();
+            }
+            let progress = (gameTime / cycleDuration) * 100;
+            timeBarUI.style.width = `${progress}%`;
+            let totalHours = 7 + (totalGameTime / (DAY_DURATION_SECONDS + NIGHT_DURATION_SECONDS)) * 24;
+            let currentHour = Math.floor(totalHours) % 24;
+            let currentMinute = Math.floor((totalHours % 1) * 60);
+            clockUI.textContent = `${String(currentHour).padStart(2, '0')}:${String(currentMinute).padStart(2, '0')}`;
+        }
+        
+        function startNight() {
+            isNight = true;
+            timeBarUI.classList.remove('bg-yellow-400');
+            timeBarUI.classList.add('bg-red-500');
+            nightMessage.style.display = 'block';
+            setTimeout(() => { nightMessage.style.display = 'none'; }, 3000);
+            spawnEnemies();
+        }
+
+        function startDay() {
+            isNight = false;
+            dayCount++;
+            dayCountUI.textContent = dayCount;
+            timeBarUI.classList.remove('bg-red-500');
+            timeBarUI.classList.add('bg-yellow-400');
+            enemies = [];
+            generateLevel();
+        }
+
+        // ==========================================================
+        // MOVEMENT AND COLLISION LOGIC - COMPLETELY REWRITTEN
+        // ==========================================================
+        function handlePlayerMovement() {
+            let dx = 0, dy = 0;
+            if (keys['a'] || keys['A']) dx -= PLAYER_SPEED;
+            if (keys['d'] || keys['D']) dx += PLAYER_SPEED;
+            if (keys['w'] || keys['W']) dy -= PLAYER_SPEED;
+            if (keys['s'] || keys['S']) dy += PLAYER_SPEED;
+            
+            const collidables = walls;
+
+            // Move on X axis and resolve collision
+            player.x += dx;
+            for (const wall of collidables) {
+                if (checkCollision(player, wall)) {
+                    if (dx > 0) { // Moving right, hit a wall
+                        player.x = wall.x - player.width;
+                    } else if (dx < 0) { // Moving left, hit a wall
+                        player.x = wall.x + wall.width;
+                    }
+                }
+            }
+
+            // Move on Y axis and resolve collision
+            player.y += dy;
+            for (const wall of collidables) {
+                if (checkCollision(player, wall)) {
+                    if (dy > 0) { // Moving down, hit a wall
+                        player.y = wall.y - player.height;
+                    } else if (dy < 0) { // Moving up, hit a wall
+                        player.y = wall.y + wall.height;
+                    }
+                }
+            }
+            
+
+            // Clamp to canvas boundaries
+            if (player.x < 0) player.x = 0;
+            if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+            if (player.y < 0) player.y = 0;
+            if (player.y + player.height > canvas.height) player.y = canvas.height - player.height;
+        }
+        
+        function spawnEnemies() {
+            const spawnCount = 3 + dayCount * 2;
+            for (let i = 0; i < spawnCount; i++) {
+                let x, y;
+                const edge = Math.floor(Math.random() * 4);
+                if (edge === 0) { x = Math.random() * canvas.width; y = -TILE_SIZE; } 
+                else if (edge === 1) { x = canvas.width + TILE_SIZE; y = Math.random() * canvas.height; }
+                else if (edge === 2) { x = Math.random() * canvas.width; y = canvas.height + TILE_SIZE; }
+                else { x = -TILE_SIZE; y = Math.random() * canvas.height; }
+                const maxHealth = 50 + dayCount * 10;
+                enemies.push({ x, y, width: TILE_SIZE * 0.7, height: TILE_SIZE * 0.7, color: '#ef4444', health: maxHealth, maxHealth: maxHealth });
+            }
+        }
+        
+        function handleEnemyLogic() {
+            enemies.forEach(enemy => {
+                const dx = (base.x + base.width/2) - enemy.x;
+                const dy = (base.y + base.height/2) - enemy.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                let moveX = (dx / dist) * ENEMY_SPEED;
+                let moveY = (dy / dist) * ENEMY_SPEED;
+                let newX = enemy.x + moveX;
+                let newY = enemy.y + moveY;
+                const proposedRect = { x: newX, y: newY, width: enemy.width, height: enemy.height };
+                let target = null;
+                if (checkCollision(proposedRect, base)) { target = base; }
+                else {
+                    for (const wall of walls) {
+                        if (checkCollision(proposedRect, wall)) {
+                            target = wall;
+                            break;
+                        }
+                    }
+                }
+                if (target) { target.health -= 0.5; }
+                else { enemy.x = newX; enemy.y = newY; }
+            });
+            walls = walls.filter(wall => wall.health > 0);
+            enemies = enemies.filter(enemy => enemy.health > 0);
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = isNight ? '#1f2937' : '#4b5563';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = base.color;
+            ctx.fillRect(base.x, base.y, base.width, base.height);
+            ctx.strokeStyle = base.borderColor;
+            ctx.strokeRect(base.x, base.y, base.width, base.height);
+            if (base.health < base.maxHealth) {
+                ctx.fillStyle = 'red';
+                ctx.fillRect(base.x, base.y - 10, base.width, 5);
+                ctx.fillStyle = 'green';
+                ctx.fillRect(base.x, base.y - 10, base.width * (base.health / base.maxHealth), 5);
+            }
+            resourceNodes.forEach(node => {
+                ctx.fillStyle = node.color;
+                ctx.beginPath();
+                if (node.type === 'wood') { ctx.arc(node.x, node.y, node.size, 0, Math.PI * 2); }
+                else { ctx.rect(node.x - node.size/2, node.y - node.size/2, node.size, node.size); }
+                ctx.fill();
+            });
+            anomalies.forEach(anomaly => {
+                ctx.fillStyle = anomaly.color;
+                ctx.beginPath();
+                ctx.arc(anomaly.x, anomaly.y, anomaly.size, 0, Math.PI * 2);
+                ctx.fill();
+                // Pulsing glow effect
+                const glow = Math.abs(Math.sin(totalGameTime * 2));
+                ctx.fillStyle = `rgba(196, 181, 253, ${glow * 0.5})`;
+                ctx.beginPath();
+                ctx.arc(anomaly.x, anomaly.y, anomaly.size + glow * 5, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            walls.forEach(wall => {
+                ctx.fillStyle = `rgba(161, 161, 170, ${wall.health / 100})`;
+                ctx.fillRect(wall.x, wall.y, wall.width, wall.height);
+                ctx.strokeStyle = '#a1a1aa';
+                ctx.strokeRect(wall.x, wall.y, wall.width, wall.height);
+            });
+            ctx.fillStyle = player.color;
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            enemies.forEach(enemy => {
+                ctx.fillStyle = enemy.color;
+                ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
+                ctx.fillStyle = 'red';
+                ctx.fillRect(enemy.x, enemy.y - 7, enemy.width, 4);
+                ctx.fillStyle = 'green';
+                ctx.fillRect(enemy.x, enemy.y - 7, enemy.width * (enemy.health / enemy.maxHealth), 4);
+            });
+            if (buildMode) {
+                ctx.fillStyle = buildPreview.valid ? 'rgba(0, 255, 0, 0.5)' : 'rgba(255, 0, 0, 0.5)';
+                ctx.fillRect(buildPreview.x, buildPreview.y, TILE_SIZE, TILE_SIZE);
+                ctx.strokeStyle = 'white';
+                ctx.strokeRect(buildPreview.x, buildPreview.y, TILE_SIZE, TILE_SIZE);
+            }
+            damageIndicators.forEach(ind => {
+                ctx.fillStyle = `rgba(255, 255, 100, ${ind.alpha})`;
+                ctx.font = '16px Inter';
+                ctx.fillText(ind.text, ind.x, ind.y);
+            });
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            if (!gameOver) {
+                requestAnimationFrame(gameLoop);
+            }
+        }
+        
+        function checkCollision(rect1, rect2) {
+            return rect1.x < rect2.x + rect2.width && rect1.x + rect1.width > rect2.x && rect1.y < rect2.y + rect2.height && rect1.y + rect1.height > rect2.y;
+        }
+
+        function updateDamageIndicators(deltaTime) {
+            for (let i = damageIndicators.length - 1; i >= 0; i--) {
+                const ind = damageIndicators[i];
+                ind.y -= 20 * deltaTime;
+                ind.alpha -= 1.5 * deltaTime;
+                if (ind.alpha <= 0) damageIndicators.splice(i, 1);
+            }
+        }
+        
+        window.addEventListener('keydown', e => { keys[e.key] = true; });
+        window.addEventListener('keyup', e => {
+            keys[e.key] = false;
+            if (e.key.toLowerCase() === 'b') {
+                buildMode = !buildMode;
+            }
+        });
+
+        canvas.addEventListener('click', e => {
+            if (gameOver) return;
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+            if (buildMode) {
+                if (buildPreview.valid) {
+                    walls.push({ x: buildPreview.x, y: buildPreview.y, width: TILE_SIZE, height: TILE_SIZE, health: 100, maxHealth: 100 });
+                    resources.wood -= 10;
+                    resources.stone -= 5;
+                    updateResourceUI();
+                }
+            } else if (isNight) {
+                enemies.forEach((enemy) => {
+                    if (mouseX >= enemy.x && mouseX <= enemy.x + enemy.width && mouseY >= enemy.y && mouseY <= enemy.y + enemy.height) {
+                        enemy.health -= PLAYER_DAMAGE;
+                        damageIndicators.push({ x: enemy.x, y: enemy.y, text: PLAYER_DAMAGE, alpha: 1.0 });
+                    }
+                });
+            } else {
+                let gatheredSomething = false;
+                for (let i = resourceNodes.length - 1; i >= 0; i--) {
+                    const node = resourceNodes[i];
+                    const dx = (player.x + player.width/2) - node.x;
+                    const dy = (player.y + player.height/2) - node.y;
+                    if (Math.sqrt(dx * dx + dy * dy) < GATHER_RANGE) {
+                        const clickDx = mouseX - node.x;
+                        const clickDy = mouseY - node.y;
+                        if (Math.sqrt(clickDx*clickDx + clickDy*clickDy) < node.size * 1.5) {
+                            const amount = 5;
+                            if (node.type === 'wood') resources.wood += amount;
+                            if (node.type === 'stone') resources.stone += amount;
+                            node.amount -= amount;
+                            if (node.amount <= 0) resourceNodes.splice(i, 1);
+                            gatheredSomething = true;
+                            break; 
+                        }
+                    }
+                }
+                if (gatheredSomething) updateResourceUI();
+            }
+        });
+        
+        canvas.addEventListener('mousemove', e => {
+            if (buildMode) {
+                const rect = canvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const mouseY = e.clientY - rect.top;
+                buildPreview.x = Math.floor(mouseX / TILE_SIZE) * TILE_SIZE;
+                buildPreview.y = Math.floor(mouseY / TILE_SIZE) * TILE_SIZE;
+                buildPreview.valid = true;
+                if (resources.wood < 10 || resources.stone < 5) buildPreview.valid = false;
+                const previewRect = { x: buildPreview.x, y: buildPreview.y, width: TILE_SIZE, height: TILE_SIZE };
+                if (checkCollision(previewRect, player) || checkCollision(previewRect, base)) buildPreview.valid = false;
+                for (const wall of walls) {
+                    if (checkCollision(previewRect, wall)) {
+                        buildPreview.valid = false;
+                        break;
+                    }
+                }
+            }
+        });
+        
+        analyzeButton.addEventListener('click', () => {
+            if (currentAnomaly) {
+                geminiModal.style.display = 'flex';
+                // Randomize prompt for variety
+                const prompts = [
+                    `Generate a short, cryptic log entry (2-3 sentences) about an alien artifact the player has just discovered. The artifact is a pulsating, crystalline structure emitting a low hum. Mention its strange energy signature.`,
+                    `Generate a short, cryptic log entry (2-3 sentences) about an alien monolith the player has just found. It's covered in glowing glyphs that shift and change. Speculate on its purpose.`,
+                    `Generate a short, cryptic log entry (2-3 sentences) about a bizarre flora sample. It seems to react to the player's presence, twisting its metallic leaves. Note its unusual biological readings.`
+                ];
+                const randomPrompt = prompts[Math.floor(Math.random() * prompts.length)];
+                callGeminiAPI(randomPrompt);
+                // Remove the analyzed anomaly
+                anomalies = anomalies.filter(a => a.id !== currentAnomaly.id);
+                currentAnomaly = null;
+                analyzeButton.classList.add('hidden');
+            }
+        });
+
+        closeModalButton.addEventListener('click', () => {
+            geminiModal.style.display = 'none';
+        });
+
+        function updateResourceUI() {
+            woodCountUI.textContent = resources.wood;
+            stoneCountUI.textContent = resources.stone;
+        }
+
+        // --- Initialization ---
+        generateLevel();
+        gameLoop();
+
+    </script>
+</body>
+</html>
+
